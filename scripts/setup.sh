@@ -71,6 +71,12 @@ if [ ! -f "$TP/.code-ready" ]; then
     sed -i 's/^#ifdef __aarch64__$/#ifdef STK_CUSTOM_VULKAN_DRIVER/' "$file"
     [ "$(grep -c '^#ifdef STK_CUSTOM_VULKAN_DRIVER$' "$file")" = 2 ] || \
         die "unexpected contents of $file"
+
+    # make_deps.sh doesn't disable the optional libraries of newer Curl versions
+    sed -i 's/-DCURL_USE_LIBSSH=OFF/-DCURL_USE_LIBSSH=OFF -DCURL_USE_LIBPSL=OFF -DUSE_LIBIDN2=OFF -DCURL_BROTLI=OFF -DCURL_ZSTD=OFF/' \
+        "$CODE/android/make_deps.sh"
+    grep -q CURL_USE_LIBPSL=OFF "$CODE/android/make_deps.sh" || \
+        die "unexpected contents of make_deps.sh"
     touch "$TP/.code-ready"
 fi
 
