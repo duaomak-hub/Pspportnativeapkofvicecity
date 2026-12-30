@@ -4,6 +4,10 @@ on:
   workflow_dispatch:
   push:
     branches: [main, supertuxkart-mobile]
+    paths-ignore:
+      - README.md
+      - .github/workflows/smoke.yml
+      - scripts/smoke_test.sh
 
 permissions:
   contents: read
