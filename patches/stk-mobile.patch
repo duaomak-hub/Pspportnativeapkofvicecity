@@ -1,3 +1,39 @@
+diff --git a/android/src/main/java/SuperTuxKartActivity.java b/android/src/main/java/SuperTuxKartActivity.java
+index 189b24c..11e1a64 100644
+--- a/android/src/main/java/SuperTuxKartActivity.java
++++ b/android/src/main/java/SuperTuxKartActivity.java
+@@ -286,7 +286,17 @@ public class SuperTuxKartActivity extends SDLActivity
+         super.onPause();
+         hideKeyboardNative(false/*clear_text*/);
+         if (SDLActivity.mSDLThread != null)
+-            pauseRenderingJNI();
++        {
++            try
++            {
++                pauseRenderingJNI();
++            }
++            catch (UnsatisfiedLinkError e)
++            {
++                // The game thread registers the native methods when it starts,
++                // the activity can be paused before that
++            }
++        }
+     }
+     // ------------------------------------------------------------------------
+     /* SDL manually dlopen main to allow unload after main thread exit. */
+@@ -518,7 +528,11 @@ public class SuperTuxKartActivity extends SDLActivity
+     public void onMultiWindowModeChanged(boolean isInMultiWindowMode,
+                                          Configuration newConfig)
+     {
+-        handlePadding(isInMultiWindowMode);
++        try
++        {
++            handlePadding(isInMultiWindowMode);
++        }
++        catch (UnsatisfiedLinkError e) {}   // See onPause
+     }
+     // ------------------------------------------------------------------------
+     public int getKeyboardHeight()          { return m_keyboard_height.get(); }
 diff --git a/lib/simd_wrapper/simde/simde-common.h b/lib/simd_wrapper/simde/simde-common.h
 index 5a755cc..9df74ed 100644
 --- a/lib/simd_wrapper/simde/simde-common.h

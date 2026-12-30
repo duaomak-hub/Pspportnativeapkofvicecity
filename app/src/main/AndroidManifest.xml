@@ -33,7 +33,7 @@
              must not restart the activity -->
         <activity
             android:name=".SuperTuxKartActivity"
-            android:configChanges="fontScale|keyboard|keyboardHidden|locale|mcc|mnc|navigation|orientation|screenLayout|screenSize|uiMode|layoutDirection|grammaticalGender|fontWeightAdjustment|smallestScreenSize"
+            android:configChanges="colorMode|density|touchscreen|fontScale|keyboard|keyboardHidden|locale|mcc|mnc|navigation|orientation|screenLayout|screenSize|uiMode|layoutDirection|grammaticalGender|fontWeightAdjustment|smallestScreenSize"
             android:exported="true"
             android:launchMode="singleTask"
             android:preferMinimalPostProcessing="true"

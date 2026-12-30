@@ -4,8 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       run:
-        description: Run ID of "Build APK"
-        required: true
+        description: Run ID of "Build APK", empty for the latest
+        required: false
+  workflow_run:
+    workflows: [Build APK]
+    types: [completed]
   push:
     paths:
       - .github/workflows/smoke.yml
@@ -17,14 +20,23 @@ permissions:
 
 jobs:
   smoke:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+      - name: Find the latest build
+        id: build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id="${{ inputs.run || github.event.workflow_run.id }}"
+          [ -n "$id" ] || id="$(gh run list -R "$GITHUB_REPOSITORY" -w build.yml -s success -L 1 --json databaseId -q '.[0].databaseId')"
+          echo "run=$id" | tee -a "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v4
         with:
           name: SuperTuxKart-Mobile-arm64
-          run-id: ${{ inputs.run || '52803850654' }}
+          run-id: ${{ steps.build.outputs.run }}
           github-token: ${{ github.token }}
       - name: Start emulator
         run: |

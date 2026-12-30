@@ -11,12 +11,15 @@ shot() {   # Small pictures are written to the log, too
     convert "$1.png" -resize 640x -quality 45 "$1.jpg"
     echo "SHOT $1 $(base64 -w0 "$1.jpg")"
 }
-stop() { "$ADB" logcat -d -b crash | tail -60; "$ADB" logcat -d | grep -iE "stk|SDL|Main|supertux" | tail -40; echo "SMOKE FAILED: $*"; exit 1; }
+stop() { "$ADB" logcat -d -b crash | tail -60; "$ADB" logcat -d | grep -E " (SDL|SuperTuxKart|DEBUG|AndroidRuntime|libc) *:|supertuxkart" | tail -40; echo "SMOKE FAILED: $*"; exit 1; }
 
 echo "ABIs: $("$ADB" shell getprop ro.product.cpu.abilist)"
 "$ADB" install "$APK" || stop install
 "$ADB" logcat -c
 "$ADB" shell am start -W -n "$PKG/.SuperTuxKartActivity"
+# Leave the app while it is starting, which must not end it
+"$ADB" shell input keyevent KEYCODE_HOME; sleep 2
+"$ADB" shell am start -n "$PKG/.SuperTuxKartActivity"
 for i in $(seq 40); do
     sleep 6
     "$ADB" shell pidof "$PKG" > /dev/null || stop "the process ended after $((i * 6)) s"
