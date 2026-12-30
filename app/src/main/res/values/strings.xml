@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">SuperTuxKart Mobile</string>
+    <!-- Shown by SuperTuxKartActivity while the data is unpacked -->
+    <string name="po_extract_game_data">Extracting game data…</string>
+    <string name="po_extract_error">Game data extraction error</string>
+    <string name="po_extract_error_msg">Check remaining device space or reinstall SuperTuxKart.</string>
+    <string name="po_quit">Quit</string>
+</resources>

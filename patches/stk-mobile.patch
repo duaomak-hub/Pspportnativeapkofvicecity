@@ -1,0 +1,706 @@
+diff --git a/src/audio/sfx_buffer.cpp b/src/audio/sfx_buffer.cpp
+index 9477761..39209c8 100644
+--- a/src/audio/sfx_buffer.cpp
++++ b/src/audio/sfx_buffer.cpp
+@@ -208,6 +208,15 @@ bool SFXBuffer::loadVorbisBuffer(const std::string &name, ALuint buffer)
+     while (todo)
+     {
+         int read = ov_read(&oggFile, bufpt, todo, ogg_endianness, 2, 1, &bs);
++        // Some encoders (e.g. ffmpeg) store a length that is slightly longer
++        // than the decoded audio, so don't wait for the missing samples
++        if (read == OV_HOLE)
++            continue;
++        if (read <= 0)
++        {
++            memset(bufpt, 0, todo);
++            break;
++        }
+         todo -= read;
+         bufpt += read;
+     }
+diff --git a/src/input/gamepad_config.cpp b/src/input/gamepad_config.cpp
+index 4733cff..5dfbd91 100644
+--- a/src/input/gamepad_config.cpp
++++ b/src/input/gamepad_config.cpp
+@@ -460,6 +460,64 @@ void GamepadConfig::setBindingFromTuple(const PlayerAction action,
+ #endif
+ }   // setBindingFromTuple
+ 
++// ----------------------------------------------------------------------------
++/** Binds an action to a trigger. Analog triggers rest at -32768 and reach
++ *  32767 when fully pressed, so they need the full axis range: with the
++ *  default half range the first 50% of the travel would do nothing. Triggers
++ *  which are reported as plain buttons are bound like any other button. */
++void GamepadConfig::setTriggerBinding(const PlayerAction action,
++                                      std::tuple<int, Input::AxisDirection>& t)
++{
++#ifndef SERVER_ONLY
++    if (std::get<1>(t) == Input::AD_NEUTRAL)
++    {
++        setBindingFromTuple(action, t);
++        return;
++    }
++    setBinding(action, Input::IT_STICKMOTION, std::get<0>(t), std::get<1>(t),
++        Input::AR_FULL);
++#endif
++}   // setTriggerBinding
++
++// ----------------------------------------------------------------------------
++bool GamepadConfig::isFullRangeAxis(int axis_id) const
++{
++    for (int n = PA_FIRST_GAME_ACTION; n <= PA_LAST_GAME_ACTION; n++)
++    {
++        const Binding& b = getBinding(n);
++        if (b.getType() == Input::IT_STICKMOTION && b.getId() == axis_id &&
++            b.getRange() == Input::AR_FULL)
++            return true;
++    }
++    return false;
++}   // isFullRangeAxis
++
++// ----------------------------------------------------------------------------
++bool GamepadConfig::getDPadMenuAction(Input::InputType type, int id, int value,
++                                      PlayerAction* action) const
++{
++#ifndef SERVER_ONLY
++    Input::AxisDirection ad = Input::AD_NEUTRAL;
++    if (type == Input::IT_STICKMOTION)
++        ad = value > 0 ? Input::AD_POSITIVE : Input::AD_NEGATIVE;
++    else if (type != Input::IT_STICKBUTTON)
++        return false;
++
++    auto it = m_sdl_mapping.find(std::make_tuple(id, ad));
++    if (it == m_sdl_mapping.end())
++        return false;
++    switch (it->second)
++    {
++    case SDL_CONTROLLER_BUTTON_DPAD_UP:    *action = PA_MENU_UP;    return true;
++    case SDL_CONTROLLER_BUTTON_DPAD_DOWN:  *action = PA_MENU_DOWN;  return true;
++    case SDL_CONTROLLER_BUTTON_DPAD_LEFT:  *action = PA_MENU_LEFT;  return true;
++    case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: *action = PA_MENU_RIGHT; return true;
++    default: break;
++    }
++#endif
++    return false;
++}   // getDPadMenuAction
++
+ // ----------------------------------------------------------------------------
+ void GamepadConfig::initSDLMapping()
+ {
+@@ -525,6 +583,25 @@ void GamepadConfig::initSDLMapping()
+         goto fallback;
+     if (actions_map.find(SDL_CONTROLLER_BUTTON_START) == actions_map.end())
+         goto fallback;
++#ifdef MOBILE_STK
++    // Racing layout for pads with triggers (Xbox, PlayStation, Backbone,
++    // Kishi and most generic pads): RT = gas, LT = brake / reverse
++    if (actions_map.find(SDL_CONTROLLER_AXIS_TRIGGERLEFT_UP) != actions_map.end() &&
++        actions_map.find(SDL_CONTROLLER_AXIS_TRIGGERRIGHT_UP) != actions_map.end())
++    {
++        setTriggerBinding(PA_ACCEL, actions_map.at(SDL_CONTROLLER_AXIS_TRIGGERRIGHT_UP));
++        setTriggerBinding(PA_BRAKE, actions_map.at(SDL_CONTROLLER_AXIS_TRIGGERLEFT_UP));
++        setBindingFromTuple(PA_DRIFT, actions_map.at(SDL_CONTROLLER_BUTTON_A));
++        setBindingFromTuple(PA_NITRO, actions_map.at(SDL_CONTROLLER_BUTTON_B));
++        setBindingFromTuple(PA_FIRE, actions_map.at(SDL_CONTROLLER_BUTTON_X));
++        setBindingFromTuple(PA_LOOK_BACK, actions_map.at(SDL_CONTROLLER_BUTTON_Y));
++        setBindingFromTuple(PA_RESCUE, actions_map.at(SDL_CONTROLLER_BUTTON_BACK));
++        setBindingFromTuple(PA_PAUSE_RACE, actions_map.at(SDL_CONTROLLER_BUTTON_START));
++        setBindingFromTuple(PA_MENU_SELECT, actions_map.at(SDL_CONTROLLER_BUTTON_A));
++        setBindingFromTuple(PA_MENU_CANCEL, actions_map.at(SDL_CONTROLLER_BUTTON_B));
++        return;
++    }
++#endif
+     // If shoulder buttons are found change acceleration handling because some
+     // stick may not handle acceleration and steering good together
+     if (actions_map.find(SDL_CONTROLLER_BUTTON_LEFTSHOULDER) != actions_map.end() &&
+diff --git a/src/input/gamepad_config.hpp b/src/input/gamepad_config.hpp
+index d0b992f..b44de04 100644
+--- a/src/input/gamepad_config.hpp
++++ b/src/input/gamepad_config.hpp
+@@ -70,6 +70,8 @@ private:
+                          std::tuple<int, Input::AxisDirection>& t);
+     void setBindingFromTuple(const PlayerAction action,
+                              std::tuple<int, Input::AxisDirection>& t);
++    void setTriggerBinding(const PlayerAction action,
++                           std::tuple<int, Input::AxisDirection>& t);
+ public:
+ 
+              GamepadConfig           ();
+@@ -122,6 +124,15 @@ public:
+     // ------------------------------------------------------------------------
+     void initSDLMapping();
+     // ------------------------------------------------------------------------
++    /** True if the axis is bound to an action over its whole range, i.e. it
++     *  is an analog trigger that rests at one end instead of the centre. */
++    bool isFullRangeAxis(int axis_id) const;
++    // ------------------------------------------------------------------------
++    /** Maps the D-pad (buttons, hat or digital axes) to menu navigation, even
++     *  if the menu actions are bound to the analog stick. */
++    bool getDPadMenuAction(Input::InputType type, int id, int value,
++                           PlayerAction* action) const;
++    // ------------------------------------------------------------------------
+     bool useForceFeedback() const             { return m_use_force_feedback; }
+     // ------------------------------------------------------------------------
+     void setForceFeedback(bool val)            { m_use_force_feedback = val; }
+diff --git a/src/input/gamepad_device.cpp b/src/input/gamepad_device.cpp
+index cf584ff..095072d 100644
+--- a/src/input/gamepad_device.cpp
++++ b/src/input/gamepad_device.cpp
+@@ -158,10 +158,25 @@ bool GamePadDevice::processAndMapInput(Input::InputType type, const int id,
+             *value = -32767;
+     }
+ 
++    // Analog triggers rest at the end of the axis, not in the centre. The
++    // centre deadzone below would release the gas at half travel, so they get
++    // a small deadzone at their resting end instead.
++    const bool full_range = type == Input::IT_STICKMOTION &&
++        mode == InputManager::INGAME &&
++        static_cast<GamepadConfig*>(m_configuration)->isFullRangeAxis(id);
++    if (full_range)
++    {
++        if (id >= m_configuration->getNumberOfAxes()) return false;
++        const int dz =
++            static_cast<GamepadConfig*>(m_configuration)->getDeadzone();
++        if (*value < -32767 + dz)
++            *value = -32767;
++    }
++
+     // Desensitizing means to map an input in the range x in [0,1] to
+     // x^2. This results in changes close to 0 to have less impact
+     // (less sensitive).
+-    if(m_configuration->desensitize())
++    if(m_configuration->desensitize() && !full_range)
+     {
+         // x/32767 is in [-1,1], (x/32767)^2 is in [0,1]. Take care of the
+         // sign and map this back to [0,32767] by multiplying by 32767.
+@@ -173,7 +188,7 @@ bool GamePadDevice::processAndMapInput(Input::InputType type, const int id,
+     if (type == Input::IT_STICKMOTION &&
+         m_prev_axis_directions.size() == 0) return false; // device not open
+ 
+-    if (type == Input::IT_STICKMOTION)
++    if (type == Input::IT_STICKMOTION && !full_range)
+     {
+         // this gamepad doesn't even have that many axes
+         if (id >= m_configuration->getNumberOfAxes()) return false;
+@@ -236,6 +251,11 @@ bool GamePadDevice::processAndMapInput(Input::InputType type, const int id,
+         // bindings can only be accessed in game and menu modes
+         assert(mode == InputManager::MENU);
+         success = m_configuration->getMenuAction(type, id, value, action);
++        if (!success)
++        {
++            success = static_cast<GamepadConfig*>(m_configuration)
++                ->getDPadMenuAction(type, id, *value, action);
++        }
+     }
+ 
+     return success;
+diff --git a/src/input/input_manager.cpp b/src/input/input_manager.cpp
+index 2ba106a..5e8c855 100644
+--- a/src/input/input_manager.cpp
++++ b/src/input/input_manager.cpp
+@@ -193,6 +193,19 @@ void InputManager::handleJoystick(SDL_Event& event)
+             m_gamepads_held_value.erase(deviceID);
+             m_gamepads_held_type.erase(deviceID);
+             m_sdl_controller.erase(event.jdevice.which);
++#ifdef MOBILE_STK
++            for (auto it = m_gamepad_axis_rest.begin();
++                 it != m_gamepad_axis_rest.end();)
++            {
++                if (it->first.first == deviceID)
++                    it = m_gamepad_axis_rest.erase(it);
++                else
++                    it++;
++            }
++            // Bring the touch controls back, e.g. when the battery is empty
++            if (m_sdl_controller.empty())
++                RaceGUIMultitouch::setGamepadInUse(false);
++#endif
+             break;
+         }
+         case SDL_JOYAXISMOTION:
+@@ -1009,6 +1022,21 @@ EventPropagation InputManager::input(const SEvent& event)
+ 
+             int value = event.JoystickEvent.Axis[axis_id];
+ 
++#ifdef MOBILE_STK
++            // Compare with the last significant position: triggers rest at
++            // -32768 and sticks drift, neither means that the pad is used
++            const std::pair<int, int> axis_key
++                (event.JoystickEvent.Joystick, axis_id);
++            auto rest = m_gamepad_axis_rest.find(axis_key);
++            if (rest == m_gamepad_axis_rest.end())
++                m_gamepad_axis_rest[axis_key] = value;
++            else if (abs(value - rest->second) > Input::MAX_VALUE / 4)
++            {
++                rest->second = value;
++                RaceGUIMultitouch::setGamepadInUse(true);
++            }
++#endif
++
+             if (UserConfigParams::m_gamepad_debug)
+             {
+                 Log::info("InputManager",
+@@ -1040,6 +1068,10 @@ EventPropagation InputManager::input(const SEvent& event)
+                     Log::info("InputManager", "button %i, status=%i",
+                               i, isButtonPressed);
+                 }
++#ifdef MOBILE_STK
++                if (isButtonPressed)
++                    RaceGUIMultitouch::setGamepadInUse(true);
++#endif
+ 
+                 dispatchInput(Input::IT_STICKBUTTON,
+                               event.JoystickEvent.Joystick, i,
+@@ -1138,6 +1170,9 @@ EventPropagation InputManager::input(const SEvent& event)
+ 
+             if (event.TouchInput.Event == ETIE_PRESSED_DOWN)
+             {
++#ifdef MOBILE_STK
++                RaceGUIMultitouch::setGamepadInUse(false);
++#endif
+                 device->m_events[id].touched = true;
+             }
+             else if (event.TouchInput.Event == ETIE_LEFT_UP)
+diff --git a/src/input/input_manager.hpp b/src/input/input_manager.hpp
+index 59c0f2a..e86b540 100644
+--- a/src/input/input_manager.hpp
++++ b/src/input/input_manager.hpp
+@@ -59,6 +59,10 @@ public:
+     std::map<int, int> m_gamepads_held_value;
+     std::map<int, Input::InputType> m_gamepads_held_type; // button or axis
+ 
++    /** Last significant position of each (gamepad, axis), used to detect if a
++     *  gamepad is really used by the player. */
++    std::map<std::pair<int, int>, int> m_gamepad_axis_rest;
++
+ private:
+ 
+     DeviceManager  *m_device_manager;
+diff --git a/src/input/multitouch_device.cpp b/src/input/multitouch_device.cpp
+index 253c8db..1b17a50 100644
+--- a/src/input/multitouch_device.cpp
++++ b/src/input/multitouch_device.cpp
+@@ -179,6 +179,25 @@ void MultitouchDevice::reset()
+     m_affected_linked_buttons.clear();
+ } // reset
+ 
++// ----------------------------------------------------------------------------
++/** Releases every kart control that is held by touch. It is used when the
++ *  on-screen controls disappear, so that nothing stays pressed.
++ */
++void MultitouchDevice::releaseControls()
++{
++    updateController();
++
++    // Accelerate is also held without any finger on the screen when auto
++    // acceleration is enabled, so always release the driving actions
++    if (m_controller != NULL && !RaceManager::get()->isWatchingReplay())
++    {
++        for (PlayerAction action : { PA_STEER_LEFT, PA_STEER_RIGHT, PA_ACCEL,
++            PA_BRAKE, PA_FIRE, PA_NITRO, PA_DRIFT, PA_LOOK_BACK })
++            m_controller->action(action, 0);
++    }
++    reset();
++} // releaseControls
++
+ // ----------------------------------------------------------------------------
+ /** Activates accelerometer
+  */
+@@ -627,6 +646,20 @@ void MultitouchDevice::handleControls(MultitouchButton* button)
+         {
+             updateAxisY(button->axis_y);
+         }
++        else if (button->type == MultitouchButtonType::BUTTON_AUTO_ACCELERATION)
++        {
++            if (button->pressed)
++            {
++                UserConfigParams::m_multitouch_auto_acceleration =
++                    !UserConfigParams::m_multitouch_auto_acceleration;
++                // Apply it now instead of at the next steering event
++                for (MultitouchButton* b : m_buttons)
++                {
++                    if (b->type == MultitouchButtonType::BUTTON_STEERING)
++                        updateAxisY(b->axis_y);
++                }
++            }
++        }
+         else if (button->action != PA_BEFORE_FIRST)
+         {
+             int value = button->pressed ? Input::MAX_VALUE : 0;
+diff --git a/src/input/multitouch_device.hpp b/src/input/multitouch_device.hpp
+index eadb1ca..92e89bd 100644
+--- a/src/input/multitouch_device.hpp
++++ b/src/input/multitouch_device.hpp
+@@ -43,7 +43,8 @@ enum MultitouchButtonType
+     BUTTON_DOWN,
+     BUTTON_LEFT,
+     BUTTON_RIGHT,
+-    BUTTON_CUSTOM
++    BUTTON_CUSTOM,
++    BUTTON_AUTO_ACCELERATION
+ };
+ 
+ struct MultitouchEvent
+@@ -121,6 +122,7 @@ public:
+                    int height, void (*callback)(unsigned int, bool) = NULL);
+     void clearButtons();
+     void reset();
++    void releaseControls();
+ 
+     /** Returns the number of created buttons */
+     unsigned int getButtonsCount() { return (unsigned int)m_buttons.size();}
+diff --git a/src/input/sdl_controller.cpp b/src/input/sdl_controller.cpp
+index 19534d8..354de44 100644
+--- a/src/input/sdl_controller.cpp
++++ b/src/input/sdl_controller.cpp
+@@ -23,6 +23,9 @@
+ #include "input/device_manager.hpp"
+ #include "input/gamepad_device.hpp"
+ #include "input/input_manager.hpp"
++#ifdef ANDROID
++#include "states_screens/race_gui_multitouch.hpp"
++#endif
+ #include "utils/log.hpp"
+ #include "utils/time.hpp"
+ #include "utils/string_utils.hpp"
+@@ -287,6 +290,8 @@ void SDLController::handleDirectScanCode(const SDL_Event& event)
+ {
+     // Android STK has custom changes in SDL2 to allow gamepad with unknown
+     // button to use scan code directly
++    if (event.jbutton.state == SDL_PRESSED)
++        RaceGUIMultitouch::setGamepadInUse(true);
+     input_manager->dispatchInput(Input::IT_STICKBUTTON,
+         m_irr_event.JoystickEvent.Joystick, event.jbutton.button,
+         Input::AD_POSITIVE,
+diff --git a/src/main_android.cpp b/src/main_android.cpp
+index 85342b4..046d900 100644
+--- a/src/main_android.cpp
++++ b/src/main_android.cpp
+@@ -107,8 +107,8 @@ void override_default_params_for_mobile()
+     // So that we can still modify these params in STK options and user's
+     // choice will be then remembered.
+     
+-    // Set smaller texture size to avoid high RAM usage
+-    UserConfigParams::m_max_texture_size = 256;
++    // The packaged textures are 512x512 at most, see prepare_mobile_assets.py
++    UserConfigParams::m_max_texture_size = 512;
+     UserConfigParams::m_high_definition_textures = false;
+     
+     // Enable advanced lighting only for android >= 8
+@@ -119,6 +119,24 @@ void override_default_params_for_mobile()
+     // Disable light scattering for better performance
+     UserConfigParams::m_light_scatter = false;
+ 
++    // Graphics defaults for a stable 60 FPS on phones
++    UserConfigParams::m_max_fps = 60;
++    UserConfigParams::m_shadows_resolution = 512;
++    UserConfigParams::m_ssao = false;
++    UserConfigParams::m_bloom = false;
++    UserConfigParams::m_glow = false;
++    UserConfigParams::m_light_shaft = false;
++    UserConfigParams::m_dof = false;
++    UserConfigParams::m_motionblur = false;
++    UserConfigParams::m_mlaa = false;
++    UserConfigParams::m_ssr = false;
++    UserConfigParams::m_degraded_IBL = true;
++    UserConfigParams::m_anisotropic = 2;
++    UserConfigParams::m_geometry_level = 1;
++
++    // The upstream default (olivermath) is not in this package
++    UserConfigParams::m_last_track = "hacienda";
++
+     // Enable multitouch race GUI
+     UserConfigParams::m_multitouch_draw_gui = true;
+ 
+diff --git a/src/states_screens/race_gui.cpp b/src/states_screens/race_gui.cpp
+index ee50086..aae7097 100644
+--- a/src/states_screens/race_gui.cpp
++++ b/src/states_screens/race_gui.cpp
+@@ -197,7 +197,7 @@ void RaceGUI::calculateMinimapSize()
+     const float top_margin = 3.5f * m_font_height;
+     
+     // Check if we have enough space for minimap when touch steering is enabled
+-    if (m_multitouch_gui != NULL  && !m_multitouch_gui->isSpectatorMode())
++    if (m_multitouch_gui != NULL && m_multitouch_gui->isActive())
+     {
+         const float map_bottom = (float)(irr_driver->getActualScreenSize().Height -
+                                          m_multitouch_gui->getHeight());
+@@ -221,8 +221,10 @@ void RaceGUI::calculateMinimapSize()
+     m_map_width             = (int)(map_size * scaling);
+     m_map_height            = (int)(map_size * scaling);
+ 
++    const bool touch_layout = m_multitouch_gui != NULL &&
++        (m_multitouch_gui->isActive() || m_multitouch_gui->isSpectatorMode());
+     if ((UserConfigParams::m_minimap_display == 1 && /*map on the right side*/
+-       RaceManager::get()->getNumLocalPlayers() == 1) || m_multitouch_gui)
++       RaceManager::get()->getNumLocalPlayers() == 1) || touch_layout)
+     {
+         m_map_left          = (int)(irr_driver->getActualScreenSize().Width -
+                                                         m_map_width - 10.0f*scaling);
+@@ -230,7 +232,7 @@ void RaceGUI::calculateMinimapSize()
+                                                         m_map_height);
+     }
+     else if ((UserConfigParams::m_minimap_display == 3 && /*map on the center of the screen*/
+-       RaceManager::get()->getNumLocalPlayers() == 1) || m_multitouch_gui)
++       RaceManager::get()->getNumLocalPlayers() == 1) || touch_layout)
+     {
+         m_map_left          = (int)(irr_driver->getActualScreenSize().Width / 2);
+         if (m_map_left + m_map_width > (int)irr_driver->getActualScreenSize().Width)
+@@ -256,7 +258,7 @@ void RaceGUI::calculateMinimapSize()
+                      m_map_width - (int)( 10.0f * scaling);
+         m_map_bottom        = (int)( 10.0f * scaling);
+     }
+-    else if (m_multitouch_gui != NULL  && !m_multitouch_gui->isSpectatorMode())
++    else if (m_multitouch_gui != NULL && m_multitouch_gui->isActive())
+     {
+         m_map_left = (int)((irr_driver->getActualScreenSize().Width -
+                                                         m_map_width) * 0.95f);
+@@ -333,7 +335,8 @@ void RaceGUI::renderGlobal(float dt)
+ 
+     if (!m_is_tutorial)
+     {
+-        if (m_multitouch_gui != NULL)
++        if (m_multitouch_gui != NULL &&
++            (m_multitouch_gui->isActive() || m_multitouch_gui->isSpectatorMode()))
+         {
+             drawGlobalPlayerIcons(m_multitouch_gui->getHeight());
+         }
+@@ -396,7 +399,7 @@ void RaceGUI::renderPlayerView(const Camera *camera, float dt)
+     FontDrawer::startBatching();
+     if (Camera::getActiveCamera()->getMode() != Camera::CM_SPECTATOR_TOP_VIEW)
+     {
+-        if (m_multitouch_gui == NULL || m_multitouch_gui->isSpectatorMode())
++        if (m_multitouch_gui == NULL || !m_multitouch_gui->isActive())
+         {
+             drawPowerupIcons(kart, viewport, scaling);
+             drawSpeedEnergyRank(kart, viewport, scaling, dt);
+@@ -568,7 +571,7 @@ void RaceGUI::drawGlobalMiniMap()
+     if (UserConfigParams::m_minimap_display == 2) /*map hidden*/
+         return;
+     
+-    if (m_multitouch_gui != NULL && !m_multitouch_gui->isSpectatorMode())
++    if (m_multitouch_gui != NULL && m_multitouch_gui->isActive())
+     {
+         float max_scale = 1.3f;
+                                                       
+diff --git a/src/states_screens/race_gui_base.cpp b/src/states_screens/race_gui_base.cpp
+index cdc14fe..b91574c 100644
+--- a/src/states_screens/race_gui_base.cpp
++++ b/src/states_screens/race_gui_base.cpp
+@@ -470,6 +470,10 @@ void RaceGUIBase::renderGlobal(float dt)
+  */
+ void RaceGUIBase::update(float dt)
+ {
++    // Show or hide the touch controls depending on the last used device
++    if (m_multitouch_gui != NULL && m_multitouch_gui->needsUpdate())
++        recreateGUI();
++
+     // E.g. a race result gui does not have a referee
+     if(m_referee)
+     {
+diff --git a/src/states_screens/race_gui_multitouch.cpp b/src/states_screens/race_gui_multitouch.cpp
+index b7c759c..ebea522 100644
+--- a/src/states_screens/race_gui_multitouch.cpp
++++ b/src/states_screens/race_gui_multitouch.cpp
+@@ -35,9 +35,35 @@ using namespace irr;
+ #include "karts/controller/kart_control.hpp"
+ #include "network/protocols/client_lobby.hpp"
+ #include "states_screens/race_gui_base.hpp"
++#include "utils/log.hpp"
+ 
+ #include <IrrlichtDevice.h>
+ 
++bool RaceGUIMultitouch::m_gamepad_in_use = false;
++
++//-----------------------------------------------------------------------------
++/** Tells which input device was used last. The controls held by touch are
++ *  released immediately, the layout is updated in RaceGUIBase::update.
++ *  \param in_use True for a gamepad, false for the touch screen.
++ */
++void RaceGUIMultitouch::setGamepadInUse(bool in_use)
++{
++    if (m_gamepad_in_use == in_use)
++        return;
++    m_gamepad_in_use = in_use;
++    Log::info("RaceGUIMultitouch", "Touch controls %s.",
++        in_use ? "hidden, gamepad is used" : "shown");
++
++    MultitouchDevice* device =
++        input_manager->getDeviceManager()->getMultitouchDevice();
++    if (in_use && device != NULL && device->getButtonsCount() > 0)
++    {
++        auto cl = LobbyProtocol::get<ClientLobby>();
++        if (!cl || !cl->isSpectator())
++            device->releaseControls();
++    }
++}   // setGamepadInUse
++
+ //-----------------------------------------------------------------------------
+ /** The multitouch GUI constructor
+  */
+@@ -46,6 +72,7 @@ RaceGUIMultitouch::RaceGUIMultitouch(RaceGUIBase* race_gui)
+     m_race_gui = race_gui;
+     m_gui_action = false;
+     m_is_spectator_mode = false;
++    m_hidden = false;
+     m_height = 0;
+     m_steering_wheel_tex = NULL;
+     m_steering_wheel_tex_mask_up = NULL;
+@@ -64,6 +91,7 @@ RaceGUIMultitouch::RaceGUIMultitouch(RaceGUIBase* race_gui)
+     m_up_tex = NULL;
+     m_down_tex = NULL;
+     m_screen_tex = NULL;
++    m_auto_acceleration_tex = NULL;
+ 
+     m_device = input_manager->getDeviceManager()->getMultitouchDevice();
+ 
+@@ -158,6 +186,8 @@ void RaceGUIMultitouch::init()
+     m_up_tex = irr_driver->getTexture(FileManager::GUI_ICON, "up.png");
+     m_down_tex = irr_driver->getTexture(FileManager::GUI_ICON, "down.png");
+     m_screen_tex = irr_driver->getTexture(FileManager::GUI_ICON, "screen_other.png");
++    m_auto_acceleration_tex = irr_driver->getTexture(FileManager::GUI_ICON,
++                                                     "android/accelerator_icon.png");
+     m_steering_wheel_tex_mask_up = irr_driver->getTexture(FileManager::GUI_ICON,
+                                         "android/steering_wheel_mask_up.png");
+     m_steering_wheel_tex_mask_down = irr_driver->getTexture(FileManager::GUI_ICON,
+@@ -172,7 +202,11 @@ void RaceGUIMultitouch::init()
+     }
+     else
+     {
+-        createRaceGUI();
++        m_hidden = m_gamepad_in_use;
++        if (m_hidden)
++            m_height = 0;
++        else
++            createRaceGUI();
+     }
+ }
+ 
+@@ -257,6 +291,13 @@ void RaceGUIMultitouch::createRaceGUI()
+     m_device->addButton(BUTTON_RESCUE,
+                         int(margin_top + col_small_size), int(margin_small),
+                         int(btn_small_size), int(btn_small_size));
++    // Auto acceleration only exists for the steering wheel
++    if (UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_STEERING_WHEEL)
++    {
++        m_device->addButton(BUTTON_AUTO_ACCELERATION,
++                        int(margin_top + 2 * col_small_size), int(margin_small),
++                        int(btn_small_size), int(btn_small_size));
++    }
+     m_device->addButton(BUTTON_NITRO,
+                         int(second_column_x), int(h - 2 * col_size),
+                         int(btn_size), int(btn_size));
+@@ -359,7 +400,7 @@ void RaceGUIMultitouch::draw(const AbstractKart* kart,
+                              const core::vector2df &scaling)
+ {
+ #ifndef SERVER_ONLY
+-    if (m_device == NULL)
++    if (m_device == NULL || m_hidden)
+         return;
+ 
+     for (unsigned int i = 0; i < m_device->getButtonsCount(); i++)
+@@ -488,6 +529,9 @@ void RaceGUIMultitouch::draw(const AbstractKart* kart,
+             case MultitouchButtonType::BUTTON_SKIDDING:
+                 btn_texture = m_drift_tex;
+                 break;
++            case MultitouchButtonType::BUTTON_AUTO_ACCELERATION:
++                btn_texture = m_auto_acceleration_tex;
++                break;
+             case MultitouchButtonType::BUTTON_CUSTOM:
+                 if (button->id == 1)
+                 {
+@@ -512,7 +556,12 @@ void RaceGUIMultitouch::draw(const AbstractKart* kart,
+ 
+             if (btn_texture)
+             {
+-                video::ITexture* btn_bg = (can_be_pressed && button->pressed) ?
++                // Highlight the toggle as long as it is enabled
++                const bool highlighted =
++                    button->type == MultitouchButtonType::BUTTON_AUTO_ACCELERATION ?
++                    (bool)UserConfigParams::m_multitouch_auto_acceleration :
++                    (can_be_pressed && button->pressed);
++                video::ITexture* btn_bg = highlighted ?
+                                                         m_bg_button_focus_tex :
+                                                         m_bg_button_tex;
+                 core::rect<s32> coords_bg(pos_zero, btn_bg->getSize());
+diff --git a/src/states_screens/race_gui_multitouch.hpp b/src/states_screens/race_gui_multitouch.hpp
+index 2b4c7f7..c85205d 100644
+--- a/src/states_screens/race_gui_multitouch.hpp
++++ b/src/states_screens/race_gui_multitouch.hpp
+@@ -43,6 +43,10 @@ private:
+     
+     bool m_gui_action;
+     bool m_is_spectator_mode;
++    /** The visibility that is currently applied to this gui. */
++    bool m_hidden;
++    /** True while a gamepad is in use. It is shared between races. */
++    static bool m_gamepad_in_use;
+     unsigned int m_height;
+     
+     video::ITexture* m_steering_wheel_tex;
+@@ -62,6 +66,7 @@ private:
+     video::ITexture* m_up_tex;
+     video::ITexture* m_down_tex;
+     video::ITexture* m_screen_tex;
++    video::ITexture* m_auto_acceleration_tex;
+ 
+     void init();
+     void createRaceGUI();
+@@ -78,6 +83,13 @@ public:
+                                 
+     unsigned int getHeight() {return m_height;}
+     bool isSpectatorMode() {return m_is_spectator_mode;}
++    /** True if touch driving controls are on the screen, so that the race gui
++     *  has to leave space for them. */
++    bool isActive() const {return !m_hidden && !m_is_spectator_mode;}
++    /** True if the visibility doesn't match the last used input device. */
++    bool needsUpdate() const
++        {return !m_is_spectator_mode && m_hidden != m_gamepad_in_use;}
++    static void setGamepadInUse(bool in_use);
+     void setGuiAction(bool enabled = true) {m_gui_action = enabled;}
+     void reset();
+     void recreate();
+diff --git a/src/states_screens/race_setup_screen.cpp b/src/states_screens/race_setup_screen.cpp
+index 11719d1..432d104 100644
+--- a/src/states_screens/race_setup_screen.cpp
++++ b/src/states_screens/race_setup_screen.cpp
+@@ -32,6 +32,8 @@
+ #include "states_screens/soccer_setup_screen.hpp"
+ #include "states_screens/state_manager.hpp"
+ #include "states_screens/tracks_and_gp_screen.hpp"
++#include "tracks/track.hpp"
++#include "tracks/track_manager.hpp"
+ #include "utils/string_utils.hpp"
+ #include "utils/translation.hpp"
+ 
+@@ -110,15 +112,28 @@ void RaceSetupScreen::init()
+         w2->addItem(name3, IDENT_FTL, RaceManager::getIconOf(RaceManager::MINOR_MODE_FOLLOW_LEADER), false);
+     }
+ 
++    // The arena screens expect at least one arena, so only offer the battle
++    // and soccer modes if the package has tracks for them
++    bool has_arena = false;
++    bool has_soccer = false;
++    for (unsigned i = 0; i < track_manager->getNumberOfTracks(); i++)
++    {
++        const Track* track = track_manager->getTrack(i);
++        has_arena = has_arena || track->isArena();
++        has_soccer = has_soccer || track->isSoccer();
++    }
++
+     irr::core::stringw name4 = irr::core::stringw(_("Battle")) + L"\n";
+     //FIXME: avoid duplicating descriptions from the help menu!
+     name4 += _("Hit others with weapons until they lose all their lives.");
+-    w2->addItem( name4, IDENT_STRIKES, RaceManager::getIconOf(RaceManager::MINOR_MODE_FREE_FOR_ALL));
++    if (has_arena)
++        w2->addItem( name4, IDENT_STRIKES, RaceManager::getIconOf(RaceManager::MINOR_MODE_FREE_FOR_ALL));
+ 
+     irr::core::stringw name5 = irr::core::stringw(
+         RaceManager::getNameOf(RaceManager::MINOR_MODE_SOCCER)) + L"\n";
+     name5 += _("Push the ball into the opposite cage to score goals.");
+-    w2->addItem( name5, IDENT_SOCCER, RaceManager::getIconOf(RaceManager::MINOR_MODE_SOCCER));
++    if (has_soccer)
++        w2->addItem( name5, IDENT_SOCCER, RaceManager::getIconOf(RaceManager::MINOR_MODE_SOCCER));
+ 
+ #define ENABLE_EASTER_EGG_MODE
+ #ifdef ENABLE_EASTER_EGG_MODE

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <color name="icon_background">#FFFFFF</color>
+
+    <style name="Theme.STKSplashScreen" parent="android:style/Theme.Holo">
+        <item name="android:windowBackground">@color/splash_background</item>
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowLayoutInDisplayCutoutMode" tools:targetApi="28">shortEdges</item>
+        <item name="android:windowContentOverlay">@null</item>
+    </style>
+    <!-- Same colour as the splash screen of SuperTuxKartActivity -->
+    <color name="splash_background">#A8A8A8</color>
+</resources>

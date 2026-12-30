@@ -1,0 +1,12 @@
+.gradle/
+.cxx/
+build/
+dist/
+third_party/
+keystore/
+local.properties
+app/src/main/assets/
+app/src/main/java/
+app/src/main/res/drawable/
+app/src/main/res/drawable-nodpi/
+__pycache__/
