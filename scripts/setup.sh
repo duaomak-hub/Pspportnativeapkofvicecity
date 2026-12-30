@@ -77,6 +77,13 @@ if [ ! -f "$TP/.code-ready" ]; then
         "$CODE/android/make_deps.sh"
     grep -q CURL_USE_LIBPSL=OFF "$CODE/android/make_deps.sh" || \
         die "unexpected contents of make_deps.sh"
+
+    # Installing glslang can't be configured together with the static
+    # SPIRV-Tools, and this line enables it by mistake
+    file="$CODE/lib/shaderc/third_party/CMakeLists.txt"
+    sed -i 's/set(GLSLANG_ENABLE_INSTALL .*)$/set(GLSLANG_ENABLE_INSTALL OFF)/' "$file"
+    grep -q 'set(GLSLANG_ENABLE_INSTALL OFF)' "$file" || \
+        die "unexpected contents of $file"
     touch "$TP/.code-ready"
 fi
 
