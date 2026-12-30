@@ -102,7 +102,8 @@ stk_library(bullet
 
 stk_library(graphics_utils
     PATTERNS "${LIB}/graphics_utils/mipmap/*.c"
-    INCLUDES "${LIB}/graphics_utils/mipmap" "${LIB}/simd_wrapper")
+    INCLUDES "${LIB}/graphics_utils/mipmap" "${LIB}/simd_wrapper"
+    DEFINES STK_NO_VECTORIZE_HINTS)
 
 stk_library(graphics_engine
     PATTERNS "${LIB}/graphics_engine/src/*.c" "${LIB}/graphics_engine/src/*.cpp"

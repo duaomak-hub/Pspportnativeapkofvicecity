@@ -1,3 +1,20 @@
+diff --git a/lib/simd_wrapper/simde/simde-common.h b/lib/simd_wrapper/simde/simde-common.h
+index 5a755cc..9df74ed 100644
+--- a/lib/simd_wrapper/simde/simde-common.h
++++ b/lib/simd_wrapper/simde/simde-common.h
+@@ -375,6 +375,12 @@
+ #  define SIMDE_VECTORIZE_SAFELEN(l) HEDLEY_PRAGMA(simd vectorlength(l))
+ #  define SIMDE_VECTORIZE_REDUCTION(r) HEDLEY_PRAGMA(simd reduction(r))
+ #  define SIMDE_VECTORIZE_ALIGNED(a) HEDLEY_PRAGMA(simd aligned(a))
++/* With -Os and LTO a loop that can not be vectorized is an error at link time */
++#elif defined(MOBILE_STK) || defined(STK_NO_VECTORIZE_HINTS)
++#  define SIMDE_VECTORIZE
++#  define SIMDE_VECTORIZE_SAFELEN(l)
++#  define SIMDE_VECTORIZE_REDUCTION(r)
++#  define SIMDE_VECTORIZE_ALIGNED(a)
+ #elif defined(__clang__) && !defined(HEDLEY_IBM_VERSION)
+ #  define SIMDE_VECTORIZE HEDLEY_PRAGMA(clang loop vectorize(enable))
+ #  define SIMDE_VECTORIZE_SAFELEN(l) HEDLEY_PRAGMA(clang loop vectorize_width(l))
 diff --git a/src/audio/sfx_buffer.cpp b/src/audio/sfx_buffer.cpp
 index 9477761..39209c8 100644
 --- a/src/audio/sfx_buffer.cpp
