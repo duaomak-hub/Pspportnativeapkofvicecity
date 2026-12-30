@@ -116,7 +116,9 @@ stk_library(graphics_engine
 stk_library(mcpp
     PATTERNS "${LIB}/mcpp/*.c"
     INCLUDES "${LIB}/mcpp"
-    DEFINES MCPP_LIB HAVE_CONFIG_H)
+    DEFINES MCPP_LIB HAVE_CONFIG_H
+    # It has its own stpcpy, which link time optimisation removes by mistake
+    OPTIONS -fno-lto)
 
 stk_library(sheenbidi
     PATTERNS "${LIB}/sheenbidi/Source/*.c"
@@ -197,8 +199,9 @@ target_link_libraries(SDL2 PRIVATE dl GLESv1_CM GLESv2 OpenSLES log android)
 
 file(GLOB stk_sources CONFIGURE_DEPENDS
     "${STK}/src/*.cpp" "${STK}/src/*/*.cpp" "${STK}/src/*/*/*.cpp")
-add_library(main SHARED ${stk_sources})
-target_compile_options(main PRIVATE -std=gnu++11)
+add_library(main SHARED ${stk_sources} native/vulkan_driver.c)
+target_compile_options(main PRIVATE
+    $<$<COMPILE_LANGUAGE:CXX>:-std=gnu++11>)
 target_include_directories(main PRIVATE
     "${LIB}/angelscript/include"
     "${LIB}/bullet/src"
